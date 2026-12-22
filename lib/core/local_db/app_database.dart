@@ -85,6 +85,10 @@ class AppDatabase extends _$AppDatabase {
     return (select(scanResults)..orderBy([(t) => OrderingTerm.desc(t.timestamp)])).get();
   }
 
+  Future<int> deleteScanResult(ScanResult result) {
+    return delete(scanResults).delete(result);
+  }
+
   // DAOs for Crops
   Future<int> insertCrop(CropsCompanion crop) => into(crops).insert(crop);
   Future<List<Crop>> getAllCrops() => select(crops).get();

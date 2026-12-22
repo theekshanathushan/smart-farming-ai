@@ -8,6 +8,8 @@ import '../domain/classifier_result.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 class GeminiCropClassifier {
+  String? lastError;
+
   static List<String> get _apiKeys {
     final keys = <String>[];
     final primary = (dotenv.env['GEMINI_API_KEY'] ?? '').trim();
@@ -24,36 +26,47 @@ class GeminiCropClassifier {
     return keys;
   }
 
-
-  // Prioritize active, responsive Gemini models
+  // Prioritize active, verified multimodal Gemini Flash models
   static const List<String> supportedModels = [
-    'gemini-flash-lite-latest',
-    'gemini-3.5-flash-lite',
-    'gemini-3.5-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
     'gemini-flash-latest',
-    'gemini-3.8-flash',
-    'gemini-3.7-flash',
+    'gemini-flash-lite-latest',
   ];
-  
+
   Future<ClassifierResult?> analyzeImage(String imagePath, {String language = 'en'}) async {
+    lastError = null;
     try {
+      final keys = _apiKeys;
+      if (keys.isEmpty) {
+        lastError = 'No Gemini API key configured in .env';
+        return null;
+      }
+
       final file = File(imagePath);
-      if (!await file.exists()) return null;
+      if (!await file.exists()) {
+        lastError = 'Captured image file not found';
+        return null;
+      }
       Uint8List bytes = await file.readAsBytes();
 
-      // Optimize image payload size so upload takes < 1 second and never drops connection
+      // Fix EXIF camera orientation and resize cleanly along longest dimension
       try {
         final decoded = img.decodeImage(bytes);
         if (decoded != null) {
-          // Resize if large
-          final maxDim = decoded.width > decoded.height ? decoded.width : decoded.height;
+          final oriented = img.bakeOrientation(decoded);
           final img.Image processed;
-          if (maxDim > 800) {
-            processed = img.copyResize(decoded, width: 800, height: 800, maintainAspect: true);
+          if (oriented.width > 1024 || oriented.height > 1024) {
+            if (oriented.width >= oriented.height) {
+              processed = img.copyResize(oriented, width: 1024, maintainAspect: true);
+            } else {
+              processed = img.copyResize(oriented, height: 1024, maintainAspect: true);
+            }
           } else {
-            processed = decoded;
+            processed = oriented;
           }
-          bytes = Uint8List.fromList(img.encodeJpg(processed, quality: 80));
+          bytes = Uint8List.fromList(img.encodeJpg(processed, quality: 85));
         }
       } catch (e) {
         debugPrint('Image compression notice: $e');
@@ -159,9 +172,10 @@ Return ONLY valid JSON matching the structure without markdown blocks.
       ];
 
       GenerateContentResponse? response;
+      String? attemptError;
 
       keyLoop:
-      for (final activeKey in _apiKeys) {
+      for (final activeKey in keys) {
         for (final modelName in supportedModels) {
           try {
             final model = GenerativeModel(
@@ -171,45 +185,56 @@ Return ONLY valid JSON matching the structure without markdown blocks.
                 responseMimeType: 'application/json',
               ),
             );
-            
+
             // Timeout per model attempt to prevent hanging on congested models
-            final res = await model.generateContent(content).timeout(const Duration(seconds: 12));
+            final res = await model.generateContent(content).timeout(const Duration(seconds: 10));
             if (res.text != null && res.text!.trim().isNotEmpty) {
               response = res;
               debugPrint('Gemini classification succeeded using model: $modelName');
               break keyLoop;
             }
           } catch (e) {
-            debugPrint('Model $modelName notice: $e. Trying next model...');
+            final errStr = e.toString();
+            attemptError = _summarizeApiError(errStr);
+            debugPrint('Model $modelName notice: $errStr. Trying next model...');
+            // If this API key itself is invalid/unauthorized, skip remaining models for this key
+            if (errStr.contains('API_KEY_INVALID') ||
+                errStr.contains('API key not valid') ||
+                errStr.contains('401') ||
+                errStr.contains('403')) {
+              break;
+            }
           }
         }
       }
-      
+
       if (response != null && response.text != null) {
-        String jsonString = response.text!.trim();
-        jsonString = jsonString.replaceAll('```json', '').replaceAll('```', '').trim();
-        
-        final jsonResult = jsonDecode(jsonString);
-        
+        final jsonResult = _extractJsonMap(response.text!);
+        if (jsonResult == null) {
+          lastError = 'Invalid AI response format';
+          return null;
+        }
+
         final isPlant = jsonResult['isPlant'] == true;
         if (!isPlant) {
-           return ClassifierResult(
-             label: unrecognizedLabel,
-             confidence: 0.0,
-             isHealthy: false,
-             diseaseName: '',
-             treatmentPlan: rescanAdvice,
-             severity: language == 'si' ? 'නැත' : (language == 'ta' ? 'இல்லை' : 'None'),
-             isPlant: false,
-             plantName: '',
-             cropType: '',
-             botanicalName: '',
-             symptoms: '',
-             immediateActions: '',
-             organicRemedies: '',
-             chemicalRemedies: '',
-             preventiveTips: '',
-           );
+          return ClassifierResult(
+            label: unrecognizedLabel,
+            confidence: 0.0,
+            isHealthy: false,
+            diseaseName: '',
+            treatmentPlan: rescanAdvice,
+            severity: language == 'si' ? 'නැත' : (language == 'ta' ? 'இல்லை' : 'None'),
+            isPlant: false,
+            plantName: '',
+            cropType: '',
+            botanicalName: '',
+            symptoms: '',
+            immediateActions: '',
+            organicRemedies: '',
+            chemicalRemedies: '',
+            preventiveTips: '',
+            failureReason: rescanAdvice,
+          );
         }
 
         final isHealthy = jsonResult['isHealthy'] == true;
@@ -255,12 +280,57 @@ Return ONLY valid JSON matching the structure without markdown blocks.
           isPlant: true,
         );
       } else {
+        lastError = attemptError ?? 'Cloud AI did not return a response';
         return null;
       }
     } catch (e) {
+      lastError = _summarizeApiError(e.toString());
       debugPrint('Gemini Crop Classifier Error: $e');
       return null;
     }
+  }
+
+  Map<String, dynamic>? _extractJsonMap(String raw) {
+    var cleaned = raw.trim();
+    cleaned = cleaned.replaceAll(RegExp(r'^```(?:json)?', multiLine: true), '').replaceAll('```', '').trim();
+    try {
+      final decoded = jsonDecode(cleaned);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is List && decoded.isNotEmpty && decoded.first is Map<String, dynamic>) {
+        return decoded.first as Map<String, dynamic>;
+      }
+    } catch (_) {
+      final start = cleaned.indexOf('{');
+      final end = cleaned.lastIndexOf('}');
+      if (start != -1 && end > start) {
+        try {
+          final sub = cleaned.substring(start, end + 1);
+          final decoded = jsonDecode(sub);
+          if (decoded is Map<String, dynamic>) return decoded;
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+
+  String _summarizeApiError(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('api_key_invalid') || lower.contains('api key not valid') || lower.contains('401') || lower.contains('403')) {
+      return 'Invalid or unauthorized Gemini API key';
+    }
+    if (lower.contains('socketexception') || lower.contains('failed host lookup') || lower.contains('network')) {
+      return 'No internet connection';
+    }
+    if (lower.contains('timeout')) {
+      return 'Cloud AI request timed out';
+    }
+    if (lower.contains('429') || lower.contains('quota') || lower.contains('resource_exhausted')) {
+      return 'Cloud AI quota limit reached';
+    }
+    if (lower.contains('not found') || lower.contains('404')) {
+      return 'Selected AI model unavailable';
+    }
+    return 'Cloud AI service unavailable';
   }
 }
 
