@@ -13,11 +13,13 @@ final farmReportDataProvider = FutureProvider.autoDispose<FarmReportData>((ref) 
   final tasks = await db.getAllTasks();
   final scans = await db.getAllScanResults();
   final harvests = await db.getAllHarvestListings();
+  final ledgerEntries = await db.getAllLedgerEntries();
   return FarmReportData(
     crops: crops,
     tasks: tasks,
     scans: scans,
     harvests: harvests,
+    ledgerEntries: ledgerEntries,
   );
 });
 
@@ -26,12 +28,14 @@ class FarmReportData {
   final List<Task> tasks;
   final List<ScanResult> scans;
   final List<HarvestListing> harvests;
+  final List<LedgerEntry> ledgerEntries;
 
   FarmReportData({
     required this.crops,
     required this.tasks,
     required this.scans,
     required this.harvests,
+    required this.ledgerEntries,
   });
 }
 
@@ -108,6 +112,21 @@ class _CropSituationReportScreenState extends ConsumerState<CropSituationReportS
                     ? (completedTasks / monthTasks.length * 100).toStringAsFixed(0)
                     : '100';
 
+                final monthLedgerEntries = data.ledgerEntries.where((e) {
+                  return e.date.year == _selectedMonth.year && e.date.month == _selectedMonth.month;
+                }).toList();
+
+                double monthIncome = 0;
+                double monthExpense = 0;
+                for (final e in monthLedgerEntries) {
+                  if (e.type.toLowerCase() == 'income') {
+                    monthIncome += e.amount;
+                  } else {
+                    monthExpense += e.amount;
+                  }
+                }
+                final monthNetProfit = monthIncome - monthExpense;
+
                 return Column(
                   children: [
                     // Month Navigator
@@ -119,6 +138,15 @@ class _CropSituationReportScreenState extends ConsumerState<CropSituationReportS
                       data.crops.length,
                       monthScans.length,
                       taskPercent,
+                      isDark,
+                    ),
+
+                    // Financial Summary (Income / Expense / Profit or Loss)
+                    _buildFinancialMetricsRow(
+                      context,
+                      monthIncome,
+                      monthExpense,
+                      monthNetProfit,
                       isDark,
                     ),
 
@@ -142,13 +170,14 @@ class _CropSituationReportScreenState extends ConsumerState<CropSituationReportS
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: PdfPreview(
-                          key: ValueKey('crop_pdf_${_selectedMonth.year}_${_selectedMonth.month}_${data.crops.length}_${monthScans.length}'),
+                          key: ValueKey('crop_pdf_${_selectedMonth.year}_${_selectedMonth.month}_${data.crops.length}_${monthScans.length}_${monthLedgerEntries.length}_${monthNetProfit.toStringAsFixed(2)}'),
                           build: (format) => PdfReportService.generateMonthlyCropSituationReportPdf(
                             month: _selectedMonth,
                             crops: data.crops,
                             tasks: data.tasks,
                             scans: data.scans,
                             harvests: data.harvests,
+                            ledgerEntries: data.ledgerEntries,
                             farmerName: authState.name ?? 'Farmer',
                             contactInfo: authState.phoneNumber ?? authState.email,
                             farmName: 'My Farm Plot',
@@ -289,6 +318,57 @@ class _CropSituationReportScreenState extends ConsumerState<CropSituationReportS
               value: '$taskPercent% Done',
               color: isDark ? Colors.amberAccent : Colors.orange.shade800,
               icon: Icons.task_alt_rounded,
+              isDark: isDark,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFinancialMetricsRow(
+    BuildContext context,
+    double income,
+    double expense,
+    double profit,
+    bool isDark,
+  ) {
+    final currencyFormatter = NumberFormat('#,##0');
+    final isProfit = profit >= 0;
+    final profitColor = isProfit
+        ? (isDark ? Colors.greenAccent : Colors.green.shade700)
+        : Theme.of(context).colorScheme.error;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: _buildMetricTile(
+              label: 'Income',
+              value: 'Rs. ${currencyFormatter.format(income)}',
+              color: isDark ? Colors.greenAccent : Colors.green.shade700,
+              icon: Icons.arrow_downward_rounded,
+              isDark: isDark,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _buildMetricTile(
+              label: 'Expense',
+              value: 'Rs. ${currencyFormatter.format(expense)}',
+              color: isDark ? Colors.redAccent : Colors.red.shade700,
+              icon: Icons.arrow_upward_rounded,
+              isDark: isDark,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _buildMetricTile(
+              label: isProfit ? 'Net Profit' : 'Net Loss',
+              value: '${isProfit ? "" : "-"}Rs. ${currencyFormatter.format(profit.abs())}',
+              color: profitColor,
+              icon: isProfit ? Icons.trending_up : Icons.trending_down,
               isDark: isDark,
             ),
           ),

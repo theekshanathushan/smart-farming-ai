@@ -111,7 +111,7 @@ class _MonthlyFinancialReportScreenState extends ConsumerState<MonthlyFinancialR
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: PdfPreview(
-                          key: ValueKey('ledger_pdf_${_selectedMonth.year}_${_selectedMonth.month}_${monthEntries.length}'),
+                          key: ValueKey('ledger_pdf_${_selectedMonth.year}_${_selectedMonth.month}_${monthEntries.length}_${totalIncome.toStringAsFixed(2)}_${totalExpense.toStringAsFixed(2)}'),
                           build: (format) => PdfReportService.generateMonthlyFinancialReportPdf(
                             month: _selectedMonth,
                             entries: allEntries,
@@ -257,8 +257,8 @@ class _MonthlyFinancialReportScreenState extends ConsumerState<MonthlyFinancialR
           const SizedBox(width: 8),
           Expanded(
             child: _buildMetricTile(
-              label: 'Net Profit',
-              value: 'Rs. ${currencyFormatter.format(profit)}',
+              label: profit >= 0 ? 'Net Profit' : 'Net Loss',
+              value: '${profit >= 0 ? "" : "-"}Rs. ${currencyFormatter.format(profit.abs())}',
               color: profitColor,
               icon: profit >= 0 ? Icons.trending_up : Icons.trending_down,
               isDark: isDark,

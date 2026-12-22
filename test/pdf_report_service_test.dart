@@ -139,6 +139,24 @@ void main() {
         tasks: tasks,
         scans: scans,
         harvests: harvests,
+        ledgerEntries: [
+          LedgerEntry(
+            id: 1,
+            amount: 60000.0,
+            type: 'Income',
+            category: 'Harvest Sale',
+            date: DateTime(2026, 10, 14),
+            description: 'Sold Paddy',
+          ),
+          LedgerEntry(
+            id: 2,
+            amount: 15000.0,
+            type: 'Expense',
+            category: 'Fertilizer',
+            date: DateTime(2026, 10, 6),
+            description: 'NPK Fertilizer',
+          ),
+        ],
         farmerName: 'Sunil Bandara',
         contactInfo: '+94771234567',
         farmName: 'Green Valley Plot',
@@ -147,6 +165,39 @@ void main() {
       expect(pdfBytes, isNotNull);
       expect(pdfBytes.isNotEmpty, isTrue);
 
+      final header = ascii.decode(pdfBytes.sublist(0, 5));
+      expect(header, equals('%PDF-'));
+    });
+
+    test('generateMonthlyCropSituationReportPdf handles net loss ledger entries', () async {
+      final now = DateTime(2026, 10, 15);
+      final pdfBytes = await PdfReportService.generateMonthlyCropSituationReportPdf(
+        month: now,
+        crops: const [],
+        tasks: const [],
+        scans: const [],
+        ledgerEntries: [
+          LedgerEntry(
+            id: 1,
+            amount: 5000.0,
+            type: 'Income',
+            category: 'Other',
+            date: DateTime(2026, 10, 3),
+            description: 'Small sale',
+          ),
+          LedgerEntry(
+            id: 2,
+            amount: 18000.0,
+            type: 'Expense',
+            category: 'Seeds',
+            date: DateTime(2026, 10, 7),
+            description: 'Hybrid seeds',
+          ),
+        ],
+      );
+
+      expect(pdfBytes, isNotNull);
+      expect(pdfBytes.isNotEmpty, isTrue);
       final header = ascii.decode(pdfBytes.sublist(0, 5));
       expect(header, equals('%PDF-'));
     });

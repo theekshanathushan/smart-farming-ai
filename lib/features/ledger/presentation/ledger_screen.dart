@@ -111,10 +111,10 @@ class LedgerScreen extends ConsumerWidget {
       ),
       child: Column(
         children: [
-          Text('Net Profit', style: TextStyle(color: subtextColor, fontSize: 16, fontWeight: FontWeight.w600)),
+          Text(profit >= 0 ? 'Net Profit' : 'Net Loss', style: TextStyle(color: subtextColor, fontSize: 16, fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           Text(
-            'Rs. ${profit.toStringAsFixed(2)}',
+            '${profit >= 0 ? "" : "-"}Rs. ${profit.abs().toStringAsFixed(2)}',
             style: TextStyle(
               color: profit >= 0 ? (isDark ? Colors.greenAccent : Colors.green.shade700) : Theme.of(context).colorScheme.error,
               fontSize: 32,

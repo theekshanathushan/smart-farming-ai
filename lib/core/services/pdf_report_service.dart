@@ -5,24 +5,36 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../local_db/app_database.dart';
 
-class PdfReportService {
-  /// Generate Monthly Income & Expense (Financial Ledger) PDF
-  static Future<Uint8List> generateMonthlyFinancialReportPdf({
-    required DateTime month,
-    required List<LedgerEntry> entries,
-    String? farmerName,
-    String? contactInfo,
-    String? farmName,
-  }) async {
-    final pdf = pw.Document();
+class _LedgerSummary {
+  final List<LedgerEntry> monthEntries;
+  final double totalIncome;
+  final double totalExpense;
+  final double netProfit;
+  final Map<String, double> incomeByCategory;
+  final Map<String, double> expenseByCategory;
 
-    // Filter entries for the specified month and year
+  const _LedgerSummary({
+    required this.monthEntries,
+    required this.totalIncome,
+    required this.totalExpense,
+    required this.netProfit,
+    required this.incomeByCategory,
+    required this.expenseByCategory,
+  });
+
+  bool get isProfit => netProfit >= 0;
+}
+
+class PdfReportService {
+  static _LedgerSummary _summarizeLedgerEntries(
+    List<LedgerEntry> entries,
+    DateTime month,
+  ) {
     final monthEntries = entries.where((e) {
       return e.date.year == month.year && e.date.month == month.month;
     }).toList()
       ..sort((a, b) => b.date.compareTo(a.date));
 
-    // Calculate totals
     double totalIncome = 0;
     double totalExpense = 0;
     final Map<String, double> incomeByCategory = {};
@@ -38,7 +50,35 @@ class PdfReportService {
       }
     }
 
-    final double netProfit = totalIncome - totalExpense;
+    return _LedgerSummary(
+      monthEntries: monthEntries,
+      totalIncome: totalIncome,
+      totalExpense: totalExpense,
+      netProfit: totalIncome - totalExpense,
+      incomeByCategory: incomeByCategory,
+      expenseByCategory: expenseByCategory,
+    );
+  }
+
+  /// Generate Monthly Income & Expense (Financial Ledger) PDF
+  static Future<Uint8List> generateMonthlyFinancialReportPdf({
+    required DateTime month,
+    required List<LedgerEntry> entries,
+    String? farmerName,
+    String? contactInfo,
+    String? farmName,
+  }) async {
+    final pdf = pw.Document();
+
+    final summary = _summarizeLedgerEntries(entries, month);
+    final monthEntries = summary.monthEntries;
+    final totalIncome = summary.totalIncome;
+    final totalExpense = summary.totalExpense;
+    final netProfit = summary.netProfit;
+    final isProfit = summary.isProfit;
+    final incomeByCategory = summary.incomeByCategory;
+    final expenseByCategory = summary.expenseByCategory;
+
     final currencyFormatter = NumberFormat('#,##0.00');
     final monthTitle = DateFormat('MMMM yyyy').format(month);
     final printDate = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
@@ -211,12 +251,12 @@ class PdfReportService {
               pw.SizedBox(width: 8),
               pw.Expanded(
                 child: _buildMetricCard(
-                  title: 'NET PROFIT / LOSS',
-                  value: 'Rs. ${currencyFormatter.format(netProfit)}',
-                  bgColor: netProfit >= 0 ? PdfColors.teal50 : PdfColors.amber50,
-                  borderColor: netProfit >= 0 ? PdfColors.teal400 : PdfColors.amber400,
-                  textColor: netProfit >= 0 ? PdfColors.teal900 : PdfColors.amber900,
-                  subtitle: netProfit >= 0 ? 'Surplus (+)' : 'Deficit (-)',
+                  title: isProfit ? 'NET PROFIT' : 'NET LOSS',
+                  value: '${isProfit ? "" : "-"}Rs. ${currencyFormatter.format(netProfit.abs())}',
+                  bgColor: isProfit ? PdfColors.teal50 : PdfColors.red50,
+                  borderColor: isProfit ? PdfColors.teal400 : PdfColors.red300,
+                  textColor: isProfit ? PdfColors.teal900 : PdfColors.red900,
+                  subtitle: isProfit ? 'Profit (+)' : 'Loss (-)',
                 ),
               ),
             ],
@@ -333,55 +373,10 @@ class PdfReportService {
               ),
             )
           else
-            pw.Table(
-              border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
-              columnWidths: {
-                0: const pw.FixedColumnWidth(65), // Date
-                1: const pw.FixedColumnWidth(85), // Category
-                2: const pw.FlexColumnWidth(2),   // Description
-                3: const pw.FixedColumnWidth(55), // Type
-                4: const pw.FixedColumnWidth(80), // Amount
-              },
-              children: [
-                // Header row
-                pw.TableRow(
-                  decoration: const pw.BoxDecoration(color: PdfColors.green800),
-                  children: [
-                    _tableHeaderCell('Date'),
-                    _tableHeaderCell('Category'),
-                    _tableHeaderCell('Description'),
-                    _tableHeaderCell('Type'),
-                    _tableHeaderCell('Amount', alignRight: true),
-                  ],
-                ),
-                // Data rows
-                ...monthEntries.asMap().entries.map((item) {
-                  final i = item.key;
-                  final entry = item.value;
-                  final isIncome = entry.type.toLowerCase() == 'income';
-                  final rowBg = i % 2 == 0 ? PdfColors.white : PdfColors.grey50;
-
-                  return pw.TableRow(
-                    decoration: pw.BoxDecoration(color: rowBg),
-                    children: [
-                      _tableDataCell(DateFormat('MMM dd').format(entry.date)),
-                      _tableDataCell(entry.category),
-                      _tableDataCell(entry.description?.isNotEmpty == true ? entry.description! : '-'),
-                      _tableDataCell(
-                        entry.type,
-                        textColor: isIncome ? PdfColors.green900 : PdfColors.red900,
-                        bold: true,
-                      ),
-                      _tableDataCell(
-                        '${isIncome ? "+" : "-"} Rs. ${currencyFormatter.format(entry.amount)}',
-                        alignRight: true,
-                        textColor: isIncome ? PdfColors.green900 : PdfColors.red900,
-                        bold: true,
-                      ),
-                    ],
-                  );
-                }),
-              ],
+            _buildLedgerTransactionsTable(
+              monthEntries: monthEntries,
+              summary: summary,
+              currencyFormatter: currencyFormatter,
             ),
           pw.SizedBox(height: 18),
 
@@ -428,6 +423,7 @@ class PdfReportService {
     required List<Task> tasks,
     required List<ScanResult> scans,
     List<HarvestListing> harvests = const [],
+    List<LedgerEntry> ledgerEntries = const [],
     String? farmerName,
     String? contactInfo,
     String? farmName,
@@ -436,6 +432,8 @@ class PdfReportService {
 
     final monthTitle = DateFormat('MMMM yyyy').format(month);
     final printDate = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
+    final currencyFormatter = NumberFormat('#,##0.00');
+    final ledgerSummary = _summarizeLedgerEntries(ledgerEntries, month);
 
     // Filter scans performed during this month
     final monthScans = scans.where((s) {
@@ -911,6 +909,76 @@ class PdfReportService {
             pw.SizedBox(height: 18),
           ],
 
+          // Section 5: Monthly Financial Summary (Income, Expense & Profit / Loss)
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text(
+                'Monthly Income, Expense & Profit / Loss',
+                style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.grey900),
+              ),
+              pw.Text(
+                '${ledgerSummary.monthEntries.length} transactions',
+                style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600),
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 6),
+          pw.Row(
+            children: [
+              pw.Expanded(
+                child: _buildMetricCard(
+                  title: 'TOTAL INCOME',
+                  value: 'Rs. ${currencyFormatter.format(ledgerSummary.totalIncome)}',
+                  bgColor: PdfColors.green50,
+                  borderColor: PdfColors.green400,
+                  textColor: PdfColors.green900,
+                ),
+              ),
+              pw.SizedBox(width: 8),
+              pw.Expanded(
+                child: _buildMetricCard(
+                  title: 'TOTAL EXPENSE',
+                  value: 'Rs. ${currencyFormatter.format(ledgerSummary.totalExpense)}',
+                  bgColor: PdfColors.red50,
+                  borderColor: PdfColors.red300,
+                  textColor: PdfColors.red900,
+                ),
+              ),
+              pw.SizedBox(width: 8),
+              pw.Expanded(
+                child: _buildMetricCard(
+                  title: ledgerSummary.isProfit ? 'NET PROFIT' : 'NET LOSS',
+                  value: '${ledgerSummary.isProfit ? "" : "-"}Rs. ${currencyFormatter.format(ledgerSummary.netProfit.abs())}',
+                  bgColor: ledgerSummary.isProfit ? PdfColors.teal50 : PdfColors.red50,
+                  borderColor: ledgerSummary.isProfit ? PdfColors.teal400 : PdfColors.red300,
+                  textColor: ledgerSummary.isProfit ? PdfColors.teal900 : PdfColors.red900,
+                  subtitle: ledgerSummary.isProfit ? 'Profit (+)' : 'Loss (-)',
+                ),
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 10),
+          if (ledgerSummary.monthEntries.isEmpty)
+            pw.Container(
+              padding: const pw.EdgeInsets.all(10),
+              decoration: pw.BoxDecoration(
+                color: PdfColors.grey100,
+                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+              ),
+              child: pw.Text(
+                'No income or expense entries recorded for $monthTitle.',
+                style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+              ),
+            )
+          else
+            _buildLedgerTransactionsTable(
+              monthEntries: ledgerSummary.monthEntries,
+              summary: ledgerSummary,
+              currencyFormatter: currencyFormatter,
+            ),
+          pw.SizedBox(height: 18),
+
           // Agronomic Advice & Guidance for next month
           pw.Container(
             padding: const pw.EdgeInsets.all(10),
@@ -950,6 +1018,91 @@ class PdfReportService {
   }
 
   // --- Helper Widgets & Utility Functions ---
+
+  static pw.Widget _buildLedgerTransactionsTable({
+    required List<LedgerEntry> monthEntries,
+    required _LedgerSummary summary,
+    required NumberFormat currencyFormatter,
+  }) {
+    final isProfit = summary.isProfit;
+    return pw.Table(
+      border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
+      columnWidths: {
+        0: const pw.FixedColumnWidth(65), // Date
+        1: const pw.FixedColumnWidth(85), // Category
+        2: const pw.FlexColumnWidth(2), // Description
+        3: const pw.FixedColumnWidth(55), // Type
+        4: const pw.FixedColumnWidth(85), // Amount
+      },
+      children: [
+        pw.TableRow(
+          decoration: const pw.BoxDecoration(color: PdfColors.green800),
+          children: [
+            _tableHeaderCell('Date'),
+            _tableHeaderCell('Category'),
+            _tableHeaderCell('Description'),
+            _tableHeaderCell('Type'),
+            _tableHeaderCell('Amount', alignRight: true),
+          ],
+        ),
+        ...monthEntries.asMap().entries.map((item) {
+          final i = item.key;
+          final entry = item.value;
+          final isIncome = entry.type.toLowerCase() == 'income';
+          final rowBg = i % 2 == 0 ? PdfColors.white : PdfColors.grey50;
+
+          return pw.TableRow(
+            decoration: pw.BoxDecoration(color: rowBg),
+            children: [
+              _tableDataCell(DateFormat('MMM dd').format(entry.date)),
+              _tableDataCell(entry.category),
+              _tableDataCell(entry.description?.isNotEmpty == true ? entry.description! : '-'),
+              _tableDataCell(
+                entry.type,
+                textColor: isIncome ? PdfColors.green900 : PdfColors.red900,
+                bold: true,
+              ),
+              _tableDataCell(
+                '${isIncome ? "+" : "-"} Rs. ${currencyFormatter.format(entry.amount)}',
+                alignRight: true,
+                textColor: isIncome ? PdfColors.green900 : PdfColors.red900,
+                bold: true,
+              ),
+            ],
+          );
+        }),
+        pw.TableRow(
+          decoration: pw.BoxDecoration(
+            color: isProfit ? PdfColors.teal50 : PdfColors.red50,
+          ),
+          children: [
+            _tableDataCell('TOTAL', bold: true),
+            _tableDataCell(
+              'In: ${currencyFormatter.format(summary.totalIncome)}',
+              textColor: PdfColors.green900,
+              bold: true,
+            ),
+            _tableDataCell(
+              'Out: ${currencyFormatter.format(summary.totalExpense)}',
+              textColor: PdfColors.red900,
+              bold: true,
+            ),
+            _tableDataCell(
+              isProfit ? 'PROFIT' : 'LOSS',
+              textColor: isProfit ? PdfColors.teal900 : PdfColors.red900,
+              bold: true,
+            ),
+            _tableDataCell(
+              '${isProfit ? "+" : "-"} Rs. ${currencyFormatter.format(summary.netProfit.abs())}',
+              alignRight: true,
+              textColor: isProfit ? PdfColors.teal900 : PdfColors.red900,
+              bold: true,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 
   static String _estimateGrowthStage(int days) {
     if (days < 20) return 'Germination / Seedling';
