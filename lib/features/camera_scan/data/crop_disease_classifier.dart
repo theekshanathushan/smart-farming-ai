@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,30 +25,55 @@ class HybridCropDiseaseClassifier implements ICropDiseaseClassifier {
 
   @override
   Future<List<ClassifierResult>> classifyImage(String imagePath, {String language = 'en'}) async {
+    String cloudFailureReason = '';
+
     // 1. Online AI (Gemini) - Accurate Plant Verification & Agronomic Diagnostics
     try {
-      final geminiResult = await _geminiClassifier.analyzeImage(imagePath, language: language).timeout(const Duration(seconds: 25));
+      final geminiResult = await _geminiClassifier
+          .analyzeImage(imagePath, language: language)
+          .timeout(const Duration(seconds: 30));
       if (geminiResult != null &&
           !geminiResult.label.contains('API/Network Error') &&
           !geminiResult.label.contains('API Blocked Response')) {
         return [geminiResult];
       }
+      cloudFailureReason = _geminiClassifier.lastError ?? 'Cloud AI could not analyze this image';
     } catch (e) {
       debugPrint('Gemini classification notice: $e');
+      cloudFailureReason = e.toString().toLowerCase().contains('timeout')
+          ? 'Cloud AI request timed out'
+          : 'Cloud AI unavailable';
     }
 
-    // 2. Strict Safety Fallback:
-    // NEVER fabricate "Healthy Leaf" or "Diseased Leaf" for unknown/offline scans (like bottles, helmets, objects)!
-    // Prompt the user honestly to ensure internet connection and rescan.
+    // 2. On-Device Offline TFLite + Computer Vision Fallback
+    try {
+      final offlineResults = await _tfliteClassifier.classifyImage(imagePath, language: language);
+      if (offlineResults.isNotEmpty) {
+        final first = offlineResults.first;
+        final combinedReason = first.isPlant
+            ? cloudFailureReason
+            : '${first.failureReason}${cloudFailureReason.isNotEmpty ? " ($cloudFailureReason)" : ""}';
+        return [
+          first.copyWith(
+            isOfflineFallback: true,
+            failureReason: combinedReason,
+          ),
+        ];
+      }
+    } catch (e) {
+      debugPrint('TFLite fallback error: $e');
+      cloudFailureReason = '$cloudFailureReason; offline model error: $e';
+    }
+
     final notRecognizedLabel = language == 'si'
         ? 'හඳුනාගත නොහැක / ශාකයක් නොවේ'
-        : (language == 'ta' ? 'தாவரம் கண்டறியப்படவில்லை' : 'No Plant Detected / Scan Failed');
+        : (language == 'ta' ? 'தாவரம் கண்டறியப்படவில்லை' : 'Scan Failed');
 
     final rescanPrompt = language == 'si'
-        ? 'ඡායාරූපයෙහි ශාකයක් හෝ බෝගයක් හඳුනාගත නොහැකි විය (උදා: බෝතල්, හෙල්මට් හෝ වෙනත් උපකරණ). කරුණාකර සැබෑ ශාක පත්‍රයක් හෝ බෝගයක් ආලෝකය සහිතව ඡායාරූපගත කර අන්තර්ජාලය සක්‍රියව නැවත ස්කෑන් කරන්න.'
+        ? 'ඡායාරූපය විශ්ලේෂණය කිරීමට නොහැකි විය ($cloudFailureReason). කරුණාකර හොඳ ආලෝකයක් යටතේ ශාක පත්‍රයේ පැහැදිලි ඡායාරූපයක් ගෙන නැවත උත්සාහ කරන්න.'
         : (language == 'ta'
-            ? 'படத்தில் தாவர இலை கண்டறியப்படவில்லை. தயவுசெய்து உண்மையான பயிர் இலையை படம் எடுத்து மீண்டும் ஸ்கேன் செய்யவும்.'
-            : 'No crop or plant leaf recognized. Please focus on an actual plant leaf with good lighting, ensure internet connection, and rescan.');
+            ? 'படத்தை பகுப்பாய்வு செய்ய முடியவில்லை ($cloudFailureReason). நல்ல வெளிச்சத்தில் தெளிவான இலைப் படத்தை எடுத்து மீண்டும் முயற்சிக்கவும்.'
+            : 'Could not analyze image ($cloudFailureReason). Please take a clear photo of a plant leaf in good lighting and try again.');
 
     return [
       ClassifierResult(
@@ -58,14 +84,8 @@ class HybridCropDiseaseClassifier implements ICropDiseaseClassifier {
         treatmentPlan: rescanPrompt,
         severity: language == 'si' ? 'නැත' : (language == 'ta' ? 'இல்லை' : 'None'),
         isPlant: false,
-        plantName: '',
-        cropType: '',
-        botanicalName: '',
-        symptoms: '',
-        immediateActions: '',
-        organicRemedies: '',
-        chemicalRemedies: '',
-        preventiveTips: '',
+        isOfflineFallback: true,
+        failureReason: cloudFailureReason,
       )
     ];
   }
@@ -106,10 +126,11 @@ class TFLiteCropDiseaseClassifier implements ICropDiseaseClassifier {
     }
 
     final imageBytes = await file.readAsBytes();
-    final image = img.decodeImage(imageBytes);
-    if (image == null) {
+    final decoded = img.decodeImage(imageBytes);
+    if (decoded == null) {
       throw Exception("Failed to decode image");
     }
+    final image = img.bakeOrientation(decoded);
 
     // Attempt lazy initialize if not already done
     if (_interpreter == null) {
@@ -120,8 +141,8 @@ class TFLiteCropDiseaseClassifier implements ICropDiseaseClassifier {
 
     final resizedImage = img.copyResize(image, width: _inputSize, height: _inputSize);
 
-    // 1. Strict Computer Vision Vegetative Chlorophyll Analysis
-    // Ensures helmets, vehicles, furniture, or dark objects are NEVER misclassified as plants!
+    // 1. Vegetative Leaf Analysis (Excess Green + Chlorosis/Necrosis)
+    // Accepts healthy green and yellowing/spotted diseased leaves while rejecting non-plant items.
     int greenChlorophyllPixels = 0;
     int necroticChlorosisPixels = 0;
     int totalSampled = 0;
@@ -129,39 +150,45 @@ class TFLiteCropDiseaseClassifier implements ICropDiseaseClassifier {
     for (int y = 0; y < resizedImage.height; y += 2) {
       for (int x = 0; x < resizedImage.width; x += 2) {
         final pixel = resizedImage.getPixel(x, y);
-        final r = pixel.r;
-        final g = pixel.g;
-        final b = pixel.b;
+        final r = pixel.r.toDouble();
+        final g = pixel.g.toDouble();
+        final b = pixel.b.toDouble();
 
-        // Skip background pure blacks, pure whites, or extreme grays
-        if (r < 25 && g < 25 && b < 25) continue;
-        if (r > 235 && g > 235 && b > 235) continue;
+        // Skip pure blacks or overexposed whites
+        if (r < 20 && g < 20 && b < 20) continue;
+        if (r > 240 && g > 240 && b > 240) continue;
         totalSampled++;
 
-        // Genuine plant green chlorophyll pigment (dominant green channel)
-        if (g > r + 14 && g > b + 14 && g > 45) {
+        final excessGreen = (2 * g) - r - b;
+        // Genuine green chlorophyll pigment (includes pale/olive greens)
+        if ((g > r + 6 && g > b + 8 && g > 38) || (excessGreen > 18 && g >= r && g > b)) {
           greenChlorophyllPixels++;
         }
-        // Leaf necrosis or chlorosis only valid when surrounded by plant context
-        else if (r > 80 && g > 70 && b < 70 && (r - g) > 10 && (r - g) < 60) {
+        // Yellowing chlorosis or brown necrotic spots on leaves
+        else if (r > 70 && g > 55 && b < 95 && (r - g).abs() < 65 && (g - b) > 15) {
           necroticChlorosisPixels++;
         }
       }
     }
 
-    // A real plant leaf MUST have prominent green chlorophyll pixels (at least 15% of sampled non-background)
-    final bool isActuallyPlant = totalSampled > 50 && (greenChlorophyllPixels / totalSampled) > 0.14;
+    final greenRatio = totalSampled > 0 ? greenChlorophyllPixels / totalSampled : 0.0;
+    final vegetativeRatio = totalSampled > 0
+        ? (greenChlorophyllPixels + necroticChlorosisPixels) / totalSampled
+        : 0.0;
+    final bool isActuallyPlant = totalSampled > 50 &&
+        (greenRatio >= 0.08 || (vegetativeRatio >= 0.16 && greenRatio >= 0.04));
 
     if (!isActuallyPlant) {
+      final greenPct = (greenRatio * 100).toStringAsFixed(0);
       final notPlantLabel = language == 'si'
           ? 'හඳුනාගත නොහැක / ශාකයක් නොවේ'
           : (language == 'ta' ? 'தாவரம் கண்டறியப்படவில்லை' : 'Not a Plant / Non-Vegetative Object');
 
       final notPlantAdvice = language == 'si'
-          ? 'මෙම ඡායාරූපයෙහි ශාක පත්‍රයක් හෝ බෝගයක් හඳුනාගත නොහැක (උදා: හෙල්මට්, වාහන හෝ වෙනත් වස්තූන්). කරුණාකර සැබෑ ශාක පත්‍රයක් හෝ බෝගයක් ආලෝකය සහිතව ඡායාරූපගත කර නැවත ස්කෑන් කරන්න.'
+          ? 'මෙම ඡායාරූපයෙහි ශාක පත්‍රයක් හෝ බෝගයක් ප්‍රමාණවත් ලෙස හඳුනාගත නොහැක (හරිත ප්‍රමාණය: $greenPct%). කරුණාකර සැබෑ ශාක පත්‍රයක් සමීපව, හොඳ ආලෝකයක් යටතේ ඡායාරූපගත කර නැවත ස්කෑන් කරන්න.'
           : (language == 'ta'
-              ? 'இந்த படத்தில் தாவர இலை கண்டறியப்படவில்லை. தயவுசெய்து உண்மையான பயிர் இலையை படம் எடுத்து மீண்டும் ஸ்கேன் செய்யவும்.'
-              : 'No plant leaf detected in this photo (e.g., helmet, furniture, or non-plant item). Please take a well-lit photo of an actual plant leaf and rescan.');
+              ? 'இந்த படத்தில் போதுமான தாவர இலை கண்டறியப்படவில்லை ($greenPct%). நல்ல வெளிச்சத்தில் இலையை அருகில் படம் எடுத்து மீண்டும் ஸ்கேன் செய்யவும்.'
+              : 'Not enough leaf/plant foliage detected ($greenPct% green area). Hold the camera closer to a single well-lit leaf and rescan.');
 
       return [
         ClassifierResult(
@@ -172,21 +199,15 @@ class TFLiteCropDiseaseClassifier implements ICropDiseaseClassifier {
           treatmentPlan: notPlantAdvice,
           severity: language == 'si' ? 'නැත' : (language == 'ta' ? 'இல்லை' : 'None'),
           isPlant: false,
-          plantName: '',
-          cropType: '',
-          botanicalName: '',
-          symptoms: '',
-          immediateActions: '',
-          organicRemedies: '',
-          chemicalRemedies: '',
-          preventiveTips: '',
+          isOfflineFallback: true,
+          failureReason: 'Low plant foliage in frame ($greenPct%)',
         )
       ];
     }
 
     // 2. Real leaf verified: Run TFLite inference if model loaded
     bool isDiseased = false;
-    double confidence = 0.88;
+    double confidence = 0.80;
 
     if (_interpreter != null && _labels != null && _labels!.length >= 2) {
       try {
@@ -210,11 +231,26 @@ class TFLiteCropDiseaseClassifier implements ICropDiseaseClassifier {
 
         var output = List.generate(1, (i) => List.filled(_labels!.length, 0.0));
         _interpreter!.run(input, output);
-        
-        final healthyScore = output[0][0];
-        final diseasedScore = output[0][1];
-        isDiseased = diseasedScore > healthyScore;
-        confidence = (isDiseased ? diseasedScore : healthyScore).clamp(0.70, 0.95);
+
+        final raw0 = output[0][0].toDouble();
+        final raw1 = output[0][1].toDouble();
+        final sum = raw0 + raw1;
+        final double healthyProb;
+        final double diseasedProb;
+        if (raw0 >= 0 && raw1 >= 0 && (sum - 1.0).abs() < 0.05) {
+          healthyProb = raw0;
+          diseasedProb = raw1;
+        } else {
+          final maxLogit = math.max(raw0, raw1);
+          final e0 = math.exp(raw0 - maxLogit);
+          final e1 = math.exp(raw1 - maxLogit);
+          final eSum = e0 + e1;
+          healthyProb = e0 / eSum;
+          diseasedProb = e1 / eSum;
+        }
+
+        isDiseased = diseasedProb > healthyProb;
+        confidence = (isDiseased ? diseasedProb : healthyProb).clamp(0.55, 0.98);
       } catch (e) {
         debugPrint('TFLite inference error: $e');
         isDiseased = necroticChlorosisPixels > (greenChlorophyllPixels * 0.25);

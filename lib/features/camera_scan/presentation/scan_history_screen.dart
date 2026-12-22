@@ -8,7 +8,7 @@ import '../../../core/widgets/animated_farm_background.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/providers/locale_provider.dart';
 
-final scanHistoryProvider = FutureProvider<List<ScanResult>>((ref) {
+final scanHistoryProvider = FutureProvider.autoDispose<List<ScanResult>>((ref) {
   return ref.watch(databaseProvider).getAllScanResults();
 });
 
@@ -56,7 +56,7 @@ class ScanHistoryScreen extends ConsumerWidget {
                   },
                 );
               },
-              loading: () => const Center(child: CircularProgressIndicator(color: Colors.white)),
+              loading: () => Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary)),
               error: (e, st) => Center(child: Text("Error: $e", style: const TextStyle(color: Colors.redAccent))),
             ),
           ),
@@ -216,7 +216,29 @@ class ScanHistoryScreen extends ConsumerWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 12),
+                    if (item.notes != null && item.notes!.trim().isNotEmpty) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          item.notes!,
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.35,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    const SizedBox(height: 6),
                     FilledButton.icon(
                       onPressed: () {
                         Navigator.pop(dialogCtx);
@@ -251,6 +273,25 @@ class ScanHistoryScreen extends ConsumerWidget {
                       style: FilledButton.styleFrom(
                         minimumSize: const Size(double.infinity, 46),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(dialogCtx);
+                        await ref.read(databaseProvider).deleteScanResult(item);
+                        try {
+                          final file = File(item.imagePath);
+                          if (item.imagePath.contains('scan_images') && await file.exists()) {
+                            await file.delete();
+                          }
+                        } catch (_) {}
+                        ref.invalidate(scanHistoryProvider);
+                      },
+                      icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                      label: const Text(
+                        'Delete from History',
+                        style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w600),
                       ),
                     ),
                   ],

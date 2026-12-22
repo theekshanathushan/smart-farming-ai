@@ -410,6 +410,26 @@ class CameraScanScreen extends ConsumerWidget {
                       color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.85),
                     ),
                   ),
+                  if (state.result!.failureReason.isNotEmpty &&
+                      state.result!.failureReason != state.result!.treatmentPlan) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        'Reason: ${state.result!.failureReason}',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.amber.shade900,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -456,6 +476,34 @@ class CameraScanScreen extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (state.result!.isOfflineFallback) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.amber.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.amber.withValues(alpha: 0.4)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.info_outline, size: 18, color: Colors.amber),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      state.result!.failureReason.isNotEmpty
+                          ? 'On-device offline scan (${state.result!.failureReason}). Connect to internet for full crop & disease name.'
+                          : 'On-device offline scan. Connect to internet for full crop & disease name.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.85),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           // Visual Scanned Photo & Diagnosis Hero Card
           Container(
             padding: const EdgeInsets.all(12),
@@ -888,12 +936,15 @@ class CameraScanScreen extends ConsumerWidget {
           ElevatedButton.icon(
             onPressed: state.isSaved
                 ? null
-                : () {
-                    ref.read(scanControllerProvider.notifier).saveResult(null);
+                : () async {
+                    final saved = await ref.read(scanControllerProvider.notifier).saveResult(null);
+                    if (!context.mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text(l10n.savedToOfflineDb),
-                        backgroundColor: Theme.of(context).colorScheme.secondary,
+                        content: Text(saved ? l10n.savedToOfflineDb : 'Failed to save scan result'),
+                        backgroundColor: saved
+                            ? Theme.of(context).colorScheme.secondary
+                            : Theme.of(context).colorScheme.error,
                       ),
                     );
                   },
