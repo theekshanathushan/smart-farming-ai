@@ -133,6 +133,13 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final textColor = theme.colorScheme.onSurface;
+    final subtextColor = theme.colorScheme.onSurfaceVariant;
+    final labelStyle = theme.textTheme.titleSmall?.copyWith(
+      fontWeight: FontWeight.w600,
+      color: textColor,
+    );
     final cropsAsync = ref.watch(cropsProvider);
     final marketPricesAsync = ref.watch(marketPricesProvider);
 
@@ -149,15 +156,9 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
     });
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        title: Text(
-          l10n.addNewHarvest,
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-        ),
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black87,
-        elevation: 0,
+        title: Text(l10n.addNewHarvest),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -173,36 +174,65 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                     if (crops.isEmpty) return const SizedBox.shrink();
                     return Container(
                       margin: const EdgeInsets.only(bottom: 20),
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: Colors.green.shade50,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.green.shade200),
+                        color: isDark
+                            ? theme.colorScheme.primary.withValues(alpha: 0.12)
+                            : Colors.green.shade50,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: isDark
+                              ? theme.colorScheme.primary.withValues(alpha: 0.35)
+                              : Colors.green.shade200,
+                        ),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
                             children: [
-                              Icon(Icons.auto_awesome, size: 18, color: Colors.green.shade800),
+                              Icon(
+                                Icons.auto_awesome,
+                                size: 18,
+                                color: isDark
+                                    ? theme.colorScheme.secondary
+                                    : Colors.green.shade800,
+                              ),
                               const SizedBox(width: 8),
                               Text(
                                 'Select from your farm crops:',
-                                style: TextStyle(
+                                style: theme.textTheme.labelLarge?.copyWith(
                                   fontWeight: FontWeight.w600,
                                   fontSize: 13,
-                                  color: Colors.green.shade900,
+                                  color: isDark
+                                      ? theme.colorScheme.secondary
+                                      : Colors.green.shade900,
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           Wrap(
                             spacing: 8,
+                            runSpacing: 6,
                             children: crops.map((c) {
                               return ActionChip(
-                                label: Text(c.name, style: const TextStyle(fontSize: 12)),
-                                backgroundColor: Colors.white,
+                                label: Text(
+                                  c.name,
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: textColor,
+                                  ),
+                                ),
+                                backgroundColor: isDark
+                                    ? theme.colorScheme.surfaceContainer
+                                    : theme.colorScheme.surface,
+                                side: BorderSide(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.12)
+                                      : theme.colorScheme.outline,
+                                ),
                                 onPressed: () {
                                   setState(() {
                                     _cropNameController.text = c.name;
@@ -220,13 +250,14 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                 ),
 
                 // Crop Name
-                Text(l10n.cropName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                Text(l10n.cropName, style: labelStyle),
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _cropNameController,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
                   decoration: InputDecoration(
                     hintText: l10n.cropNameHint,
-                    prefixIcon: const Icon(Icons.eco, color: Colors.green),
+                    prefixIcon: Icon(Icons.eco, color: theme.colorScheme.primary),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   ),
                   validator: (v) => v == null || v.trim().isEmpty ? l10n.cropNameHint : null,
@@ -241,11 +272,13 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(l10n.filterCategory, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          Text(l10n.filterCategory, style: labelStyle),
                           const SizedBox(height: 6),
                           DropdownButtonFormField<String>(
                             value: _category,
                             isExpanded: true,
+                            dropdownColor: theme.colorScheme.surface,
+                            style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
                             decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
                             items: _categories.map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis))).toList(),
                             onChanged: (v) => setState(() => _category = v!),
@@ -258,11 +291,13 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(l10n.qualityGrade, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          Text(l10n.qualityGrade, style: labelStyle),
                           const SizedBox(height: 6),
                           DropdownButtonFormField<String>(
                             value: _grade,
                             isExpanded: true,
+                            dropdownColor: theme.colorScheme.surface,
+                            style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
                             decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
                             items: _grades.map((g) => DropdownMenuItem(value: g, child: Text(g, overflow: TextOverflow.ellipsis))).toList(),
                             onChanged: (v) => setState(() => _grade = v!),
@@ -282,15 +317,16 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(l10n.quantity, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          Text(l10n.quantity, style: labelStyle),
                           const SizedBox(height: 6),
                           TextFormField(
                             controller: _quantityController,
+                            style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               hintText: 'e.g. 250',
-                              prefixIcon: Icon(Icons.scale, color: Colors.black54),
-                              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                              prefixIcon: Icon(Icons.scale, color: subtextColor),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
                             ),
                             validator: (v) {
                               if (v == null || v.trim().isEmpty) return 'Enter quantity';
@@ -307,11 +343,13 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(l10n.unitLabel, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          Text(l10n.unitLabel, style: labelStyle),
                           const SizedBox(height: 6),
                           DropdownButtonFormField<String>(
                             value: _unit,
                             isExpanded: true,
+                            dropdownColor: theme.colorScheme.surface,
+                            style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
                             decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 12)),
                             items: _units.map((u) => DropdownMenuItem(value: u, child: Text(u, overflow: TextOverflow.ellipsis))).toList(),
                             onChanged: (v) => setState(() => _unit = v!),
@@ -324,16 +362,21 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                 const SizedBox(height: 16),
 
                 // Price Per Unit
-                Text(l10n.pricePerUnitLabel, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                Text(l10n.pricePerUnitLabel, style: labelStyle),
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _priceController,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     hintText: 'e.g. 180',
-                    prefixIcon: const Icon(Icons.payments_outlined, color: Colors.green),
+                    prefixIcon: Icon(Icons.payments_outlined, color: theme.colorScheme.primary),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                     suffixText: 'LKR / $_unit',
+                    suffixStyle: theme.textTheme.bodySmall?.copyWith(
+                      color: subtextColor,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                   validator: (v) {
                     if (v == null || v.trim().isEmpty) return 'Enter price';
@@ -345,21 +388,23 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                   const SizedBox(height: 6),
                   Text(
                     l10n.marketPriceSuggestion(marketSuggestion!),
-                    style: TextStyle(
+                    style: theme.textTheme.bodySmall?.copyWith(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: Colors.green.shade800,
+                      color: theme.colorScheme.primary,
                     ),
                   ),
                 ],
                 const SizedBox(height: 16),
 
                 // District / Location
-                Text(l10n.districtLocation, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                Text(l10n.districtLocation, style: labelStyle),
                 const SizedBox(height: 6),
                 DropdownButtonFormField<String>(
                   value: _district,
                   isExpanded: true,
+                  dropdownColor: theme.colorScheme.surface,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.location_on, color: Colors.redAccent),
                     contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -370,23 +415,25 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                 const SizedBox(height: 16),
 
                 // Farmer Name & Contact Phone
-                Text(l10n.farmerInfo, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                Text(l10n.farmerInfo, style: labelStyle),
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _farmerNameController,
-                  decoration: const InputDecoration(
+                  style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
+                  decoration: InputDecoration(
                     hintText: 'Farmer Name',
-                    prefixIcon: Icon(Icons.person, color: Colors.black54),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    prefixIcon: Icon(Icons.person, color: subtextColor),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _phoneController,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
                   keyboardType: TextInputType.phone,
                   decoration: InputDecoration(
                     hintText: l10n.phoneNumber,
-                    prefixIcon: const Icon(Icons.phone, color: Colors.green),
+                    prefixIcon: Icon(Icons.phone, color: theme.colorScheme.primary),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   ),
                   validator: (v) => v == null || v.trim().isEmpty ? l10n.enterPhoneValidation : null,
@@ -394,10 +441,11 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                 const SizedBox(height: 16),
 
                 // Description (Optional)
-                Text(l10n.descriptionOptional, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                Text(l10n.descriptionOptional, style: labelStyle),
                 const SizedBox(height: 6),
                 TextFormField(
                   controller: _descriptionController,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
                   maxLines: 3,
                   decoration: InputDecoration(
                     hintText: l10n.descriptionHint,
@@ -410,21 +458,18 @@ class _AddHarvestScreenState extends ConsumerState<AddHarvestScreen> {
                 ElevatedButton(
                   onPressed: _isSubmitting ? null : _submit,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: theme.colorScheme.primary,
-                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 18),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                   child: _isSubmitting
-                      ? const SizedBox(
+                      ? SizedBox(
                           height: 24,
                           width: 24,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+                          child: CircularProgressIndicator(
+                            color: theme.colorScheme.onPrimary,
+                            strokeWidth: 2.5,
+                          ),
                         )
-                      : Text(
-                          l10n.publishListing,
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
+                      : Text(l10n.publishListing),
                 ),
                 const SizedBox(height: 24),
               ],
